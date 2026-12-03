@@ -39,7 +39,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `ghi_khoan_thu`, `thu_no_khach`, `huy_khoan_thu` thu tiền; `cong_no_phieu`, `cong_no_tong` công nợ
 - `chi_phi_phieu_them/sua/ghi_quy`, `chi_phi_huy` chi phí phiếu
 - `nhap_hang`, `huy_lan_nhap`, `kiem_ke`, `doi_ton`, `doi_don_vi` kho; `tong_gia_tri_ton` giá trị tồn
-- `quy_thiet_lap`, `quy_so_du`, `tao_phieu_thu`, `tao_phieu_chi`, `kiem_quy`, `huy_giao_dich_quy`, `so_quy_phan_loai_lai`, `so_quy_tong_thang`
+- `quy_thiet_lap`, `quy_so_du`, `tao_phieu_thu`, `tao_phieu_chi` (bản thêm `p_ngay` ghi bù ngày, giai đoạn 35; kiểm tra `so_quy_kiem_tra_ngay`), `kiem_quy`, `huy_giao_dich_quy`, `so_quy_phan_loai_lai`, `so_quy_tong_thang`
 - `von_quy_ghi`, `von_huy` Vốn; `bao_cao_phieu` doanh thu, giá vốn, chi phí theo ngày/tháng (Tổng quan, Vốn)
 - `tach_phieu`, `bao_cao_tach` tách công/phụ tùng; `chia_tien_xem_truoc_khoang`, `chia_tien_chot_khoang` (theo khoảng ngày, chặn trùng ngày), `chia_tien_huy`;
   `du_phong_dung`, `du_phong_huy`; `loai_nhom_chia_dat` đổi nhóm chia của loại thu/chi
@@ -55,7 +55,8 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - 25 hãng/dòng xe · 26 chi phí phiếu nối Sổ quỹ · 27 tìm kiếm · 28 hủy phiếu đảo đầy đủ · 29 danh sách phiếu dạng bảng
 - 30 thu chi theo tháng · 31 giảm giá + VAT (hàm tính tổng duy nhất) · 32 tách dòng tiền + nối Vốn
 - 33 tách công/phụ tùng + chia tiền + dự phòng (đã chạy 26/11/2026) · 34 chia tiền theo khoảng ngày, không trùng ngày
-- Không có file 1, 5, 17, 18, 19. **File kế tiếp: giai-doan-35.sql**
+- 35 phiếu thu / chi chọn ngày (ghi bù, chặn ngày tương lai, trước ngày bắt đầu quỹ, trong kỳ chia tiền đã chốt)
+- Không có file 1, 5, 17, 18, 19. **File kế tiếp: giai-doan-36.sql**
 
 ## 5. Quy tắc ghi sổ tiền
 - Dữ liệu tài chính và kho chỉ thêm dòng; hủy bằng dòng đảo, lý do bắt buộc; không xóa cứng; có người thực hiện + giờ máy chủ.

@@ -53,6 +53,7 @@ const PAGE = 100;
 const today = () => new Date().toLocaleDateString("sv-SE");
 const fmtDate = (d: string) => d.split("-").reverse().join("/");
 const fmtTime = (s: string) => new Date(s).toLocaleString("vi-VN");
+const ngayVN = (s: string) => new Date(s).toLocaleDateString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" });
 const signedIf = (n: number, co: boolean) => (co ? signed(n) : money(n));
 const signed = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + money(Math.abs(n));
 const inp = "w-full border px-3 py-2 bg-white";
@@ -111,6 +112,9 @@ export default function SoQuyPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  // Ghi lùi ngày phiếu thu / chi: máy chủ kiểm tra ngày (lỗi chặn / cảnh báo kiểm quỹ) - cần giai-doan-35.sql
+  const [ngayKiem, setNgayKiem] = useState<{ key: string; loi: string | null; canh_bao: string | null; err: string | null } | null>(null);
+  const [hieuKey, setHieuKey] = useState("");
   const [form, setForm] = useState<"" | "thu" | "chi" | "chuyen" | "kiem" | "dau">("");
   const [loaiChi, setLoaiChi] = useState<LoaiChi[]>([]);
   const [loaiThu, setLoaiThu] = useState<LoaiThu[]>([]);
@@ -139,6 +143,20 @@ export default function SoQuyPage() {
     : form === "chi" ? ((loaiChi.find((l) => l.ten === f.loaiChi)?.lien_ket as "mo_xuong" | null | undefined) ?? null) : null;
   const tienForm = Number(f.tien || 0);
   const trungHienTai = lk && tienForm > 0 ? trung : [];
+  const ghiBu = (form === "thu" || form === "chi") && !lk && !!f.ngay && f.ngay !== today();
+  const ngayKey = `${form}|${f.quy}|${f.ngay}`;
+  const nk = ghiBu && ngayKiem?.key === ngayKey ? ngayKiem : null;
+  const khoaNgay = ghiBu && (!nk || !!nk.err || !!nk.loi || (!!nk.canh_bao && hieuKey !== ngayKey));
+  useEffect(() => {
+    if (!ghiBu) return;
+    let huy = false;
+    supabase.rpc("so_quy_ngay_kiem", { p_quy: f.quy, p_ngay: f.ngay }).then((r) => {
+      if (huy) return;
+      if (r.error) setNgayKiem({ key: ngayKey, loi: null, canh_bao: null, err: "Chưa ghi lùi ngày được: cần chạy file giai-doan-35.sql trong Supabase trước." });
+      else { const d = (r.data ?? {}) as { loi?: string | null; canh_bao?: string | null }; setNgayKiem({ key: ngayKey, loi: d.loi ?? null, canh_bao: d.canh_bao ?? null, err: null }); }
+    });
+    return () => { huy = true; };
+  }, [ghiBu, ngayKey, f.quy, f.ngay]);
 
   const loadTop = useCallback(async () => {
     const [c, lc, lt, lk, gy] = await Promise.all([
@@ -319,14 +337,25 @@ export default function SoQuyPage() {
       r = await supabase.rpc("von_quy_ghi", { p_kieu: lk, p_von_id: f.vonChon && f.vonChon !== "moi" ? f.vonChon : null, p_so_quy_id: null, p_quy: f.quy, p_so_tien: tien, p_ngay: f.ngay, p_ten: f.ten, p_hang_muc: f.hangMuc, p_ghi_chu: f.ghiChu });
       ok = "Đã ghi phiếu chi Đầu tư mở xưởng và gắn với Chi phí mở xưởng.";
     }
-    else if (form === "thu") { r = await supabase.rpc("tao_phieu_thu", { p_quy: f.quy, p_so_tien: tien, p_doi_tuong: f.doiTuong, p_ten: f.ten, p_ma_phieu: f.phieu, p_danh_muc: f.loaiThu === "Thu khác" ? f.danhMuc : f.loaiThu, p_ghi_chu: f.ghiChu }); ok = `Đã ghi phiếu thu ${r.data ?? ""}.`; }
-    else if (form === "chi") { r = await supabase.rpc("tao_phieu_chi", { p_quy: f.quy, p_so_tien: tien, p_loai_chi: f.loaiChi, p_doi_tuong: f.doiTuong, p_ten: f.ten, p_ma_phieu: f.phieu, p_import: f.nhap || null, p_ghi_chu: f.ghiChu }); ok = `Đã ghi phiếu chi ${r.data ?? ""}.`; }
+    else if (form === "thu" || form === "chi") {
+      // Ngày hôm nay: gọi như cũ. Ngày khác (ghi bù): gửi thêm ngày (cần giai-doan-35.sql)
+      if (!f.ngay) { setBusy(false); return setError(`Hãy chọn ngày ${form === "thu" ? "thu" : "chi"}.`); }
+      if (khoaNgay) { setBusy(false); return setError(nk?.err ?? nk?.loi ?? (nk?.canh_bao ? "Hãy tích \"Tôi đã hiểu, vẫn ghi\" trước khi ghi sổ." : "Đang kiểm tra ngày, thử lại sau giây lát.")); }
+      const ngay = f.ngay === today() ? {} : { p_ngay: f.ngay };
+      r = form === "thu"
+        ? await supabase.rpc("tao_phieu_thu", { p_quy: f.quy, p_so_tien: tien, p_doi_tuong: f.doiTuong, p_ten: f.ten, p_ma_phieu: f.phieu, p_danh_muc: f.loaiThu === "Thu khác" ? f.danhMuc : f.loaiThu, p_ghi_chu: f.ghiChu, ...ngay })
+        : await supabase.rpc("tao_phieu_chi", { p_quy: f.quy, p_so_tien: tien, p_loai_chi: f.loaiChi, p_doi_tuong: f.doiTuong, p_ten: f.ten, p_ma_phieu: f.phieu, p_import: f.nhap || null, p_ghi_chu: f.ghiChu, ...ngay });
+      if (r.error && "p_ngay" in ngay && (r.error.code === "PGRST202" || /could not find the function/i.test(r.error.message))) {
+        setBusy(false); return setError("Chưa ghi được phiếu ngày cũ: cần chạy file giai-doan-35.sql trong Supabase trước.");
+      }
+      ok = `Đã ghi phiếu ${form === "thu" ? "thu" : "chi"} ${r.data ?? ""}${f.ngay !== today() ? ` (ngày ${fmtDate(f.ngay)})` : ""}.`;
+    }
     else if (form === "chuyen") { r = await supabase.rpc("chuyen_quy", { p_tu: f.quy, p_den: f.den, p_so_tien: tien, p_ghi_chu: f.ghiChu }); ok = "Đã chuyển quỹ."; }
     else if (form === "kiem") { r = await supabase.rpc("kiem_quy", { p_quy: "Tiền mặt", p_thuc_te: tien, p_ly_do: f.lyDo }); ok = `Đã ghi điều chỉnh kiểm quỹ (chênh lệch ${signed(Number(r.data ?? 0))}).`; }
     setBusy(false);
     if (!r || r.error) return setError(r?.error?.message ?? "Có lỗi");
     setNotice(ok); setForm("");
-    setF({ ...f, tien: "", ten: "", phieu: "", danhMuc: "", ghiChu: "", nhap: "", lyDo: "", vonChon: "" });
+    setF({ ...f, tien: "", ten: "", phieu: "", danhMuc: "", ghiChu: "", nhap: "", lyDo: "", vonChon: "", ngay: today() });
     loadSoLieu();
   }
 
@@ -830,6 +859,7 @@ export default function SoQuyPage() {
                 <label className="block"><span className="field-label">Ngày góp</span><input type="date" className={inp} value={f.ngay} max={today()} onChange={(e) => setF({ ...f, ngay: e.target.value, vonChon: "" })} /></label>
                 <label className="block sm:col-span-2"><span className="field-label">Tên người góp vốn (bắt buộc)</span><input className={inp} value={f.ten} onChange={(e) => setF({ ...f, ten: e.target.value, vonChon: "" })} maxLength={200} /></label>
               </> : <>
+                <label className="block"><span className="field-label">Ngày thu</span><input type="date" className={inp} value={f.ngay} max={today()} onChange={(e) => setF({ ...f, ngay: e.target.value })} /></label>
                 <label className="block"><span className="field-label">Đối tượng</span><select className={inp} value={f.doiTuong} onChange={(e) => setF({ ...f, doiTuong: e.target.value })}>{Object.entries(DOI_TUONG).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="block"><span className="field-label">Tên người nộp</span><input className={inp} value={f.ten} onChange={(e) => setF({ ...f, ten: e.target.value })} maxLength={200} /></label>
                 {f.loaiThu === "Thu khác" && <label className="block"><span className="field-label">Danh mục</span><input className={inp} placeholder="Thu khác" value={f.danhMuc} onChange={(e) => setF({ ...f, danhMuc: e.target.value })} maxLength={100} /></label>}
@@ -849,6 +879,7 @@ export default function SoQuyPage() {
                 <label className="block"><span className="field-label">Ngày chi</span><input type="date" className={inp} value={f.ngay} max={today()} onChange={(e) => setF({ ...f, ngay: e.target.value, vonChon: "" })} /></label>
                 <label className="block"><span className="field-label">Người chi / bên nhận tiền</span><input className={inp} value={f.ten} onChange={(e) => setF({ ...f, ten: e.target.value, vonChon: "" })} maxLength={200} /></label>
               </> : <>
+                <label className="block"><span className="field-label">Ngày chi</span><input type="date" className={inp} value={f.ngay} max={today()} onChange={(e) => setF({ ...f, ngay: e.target.value })} /></label>
                 <label className="block"><span className="field-label">Đối tượng nhận</span><select className={inp} value={f.doiTuong} onChange={(e) => setF({ ...f, doiTuong: e.target.value })}>{Object.entries(DOI_TUONG).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
                 <label className="block"><span className="field-label">Tên người nhận</span><input className={inp} value={f.ten} onChange={(e) => setF({ ...f, ten: e.target.value })} maxLength={200} /></label>
                 <label className="block"><span className="field-label">Liên kết phiếu sửa chữa (không bắt buộc)</span><input className={inp} placeholder="PT0012" value={f.phieu} onChange={(e) => setF({ ...f, phieu: e.target.value })} /></label>
@@ -885,8 +916,22 @@ export default function SoQuyPage() {
           {(form === "thu" || form === "chi" || form === "chuyen") && (
             <label className="block"><span className="field-label">Ghi chú</span><input className={inp} value={f.ghiChu} onChange={(e) => setF({ ...f, ghiChu: e.target.value })} maxLength={500} /></label>
           )}
+          {ghiBu && (
+            <div className="text-sm rounded-lg p-3 bg-amber-50 text-amber-900 space-y-2">
+              <p>Ghi lùi ngày <b>{fmtDate(f.ngay)}</b>: phiếu tính vào ngày đó (sổ quỹ, lãi lỗ, chia tiền tháng đó). Nhật ký vẫn ghi giờ thật lúc bấm lưu.</p>
+              {!nk && <p className="text-slate-600">Đang kiểm tra ngày...</p>}
+              {nk?.err && <p className="text-red-700 font-semibold">{nk.err}</p>}
+              {nk?.loi && <p className="text-red-700 font-semibold">{nk.loi}</p>}
+              {nk?.canh_bao && !nk.loi && (
+                <>
+                  <p>{nk.canh_bao}</p>
+                  <label className="flex items-center gap-2 min-h-11 font-semibold"><input type="checkbox" className="w-5 h-5" checked={hieuKey === ngayKey} onChange={(e) => setHieuKey(e.target.checked ? ngayKey : "")} /> Tôi đã hiểu, vẫn ghi</label>
+                </>
+              )}
+            </div>
+          )}
           <div className="flex gap-2">
-            <button disabled={busy || !f.tien || (trungHienTai.length > 0 && !f.vonChon)} className="btn-primary min-h-11 disabled:opacity-50">Ghi sổ</button>
+            <button disabled={busy || !f.tien || (trungHienTai.length > 0 && !f.vonChon) || khoaNgay} className="btn-primary min-h-11 disabled:opacity-50">Ghi sổ</button>
             <button type="button" className="btn-secondary min-h-11" onClick={() => setForm("")}>Đóng</button>
           </div>
         </form>
@@ -978,6 +1023,7 @@ export default function SoQuyPage() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="text-xs text-slate-500">{fmtDate(d.ngay)} · {fmtTime(d.created_at)} · {d.quy}</div>
+                  {ngayVN(d.created_at) !== d.ngay && <div className="text-xs font-semibold text-amber-700">Ghi lùi ngày, nhập lúc {fmtTime(d.created_at)}</div>}
                   <div className="font-medium">
                     <span className={MAU[d.loai]}>{LOAI[d.loai] ?? d.loai}</span>
                     {d.so_phieu && <span className="ml-2 badge bg-slate-100 text-slate-700">{d.so_phieu}</span>}
