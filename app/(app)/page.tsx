@@ -4,7 +4,7 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { money, tonText } from "@/lib/format";
 import { useRole } from "@/lib/role";
-import { Icon, PageTitle, EmptyState, Toast } from "@/components/ui";
+import { Icon, PageTitle, EmptyState, LoadingBlock, Toast } from "@/components/ui";
 
 // Mỗi dòng = một ngày hoặc một tháng: doanh thu SAU giảm giá, TRƯỚC thuế (hàm bao_cao_phieu, giai đoạn 31)
 type Paid = { ky: string; doanh_thu: number; giam_gia: number; vat: number; gia_von: number; chi_vat_tu: number; chi_thue_ngoai: number; chi_khac: number };
@@ -28,6 +28,7 @@ export default function Dashboard() {
   const [xem, setXem] = useState(kx);
   const coHomNay = xem.tu <= today0 && xem.den >= today0;
   const [open, setOpen] = useState(0);
+  const [mo, setMo] = useState<Ct | "">("");
   const [bd, setBd] = useState<[Bd, Bd]>([emptyBd(), emptyBd()]); // [hôm nay, tháng này]
   const [low, setLow] = useState<Low[]>([]);
   const [error, setError] = useState("");
@@ -108,17 +109,20 @@ export default function Dashboard() {
     { label: no ? `Khách còn nợ (${no.khach} khách)` : "Khách còn nợ", value: no ? money(no.tong) : "—", href: "/cong-no", icon: "receipt", tone: "bg-red-100 text-red-700", loss: false },
     { label: "Tiền hàng trong kho", value: kho ? money(kho.von) : "—", href: "/phu-tung", icon: "box", tone: "bg-amber-100 text-amber-700", loss: false,
       sub: kho ? `${kho.con} loại còn hàng · giá bán dự kiến ${money(kho.ban)}${kho.thieu > 0 ? ` · ${kho.thieu} món chưa có giá nhập` : ""}` : undefined },
-    ...(coHomNay ? [{ label: "Doanh thu hôm nay", value: money(bd[0].rev), icon: "money", tone: "bg-blue-100 text-blue-700", loss: false }] : []),
-    { label: `Doanh thu ${thang}`, value: money(bd[1].rev), icon: "money", tone: "bg-indigo-100 text-indigo-700", loss: false },
-    { label: `VAT thu hộ ${thang}`, value: money(bd[1].vat), icon: "receipt", tone: "bg-violet-100 text-violet-700", loss: false, sub: "Thuế thu hộ nhà nước, không tính vào doanh thu" },
-    { label: `Giảm giá ${thang}`, value: money(bd[1].giam), icon: "money", tone: "bg-rose-100 text-rose-700", loss: false, sub: "Tổng tiền đã giảm cho khách" },
-    ...(coHomNay ? [{ label: "Lợi nhuận hôm nay", value: money(profitOf(bd[0])), loss: profitOf(bd[0]) < 0, icon: "trend", tone: "bg-emerald-100 text-emerald-700" }] : []),
-    { label: `Lợi nhuận ${thang}`, value: money(profitOf(bd[1])), loss: profitOf(bd[1]) < 0, icon: "trend", tone: "bg-teal-100 text-teal-700" },
-    { label: `Doanh thu công ${thang}`, value: tach ? money(tach.cong) : "—", href: "/chia-tien", icon: "wrench", tone: "bg-sky-100 text-sky-700", loss: false,
+    ...(coHomNay ? [{ ct: "dt_ngay" as Ct, label: "Doanh thu hôm nay", value: money(bd[0].rev), icon: "money", tone: "bg-blue-100 text-blue-700", loss: false }] : []),
+    { ct: "dt" as Ct, label: `Doanh thu ${thang}`, value: money(bd[1].rev), icon: "money", tone: "bg-indigo-100 text-indigo-700", loss: false },
+    { ct: "vat" as Ct, label: `VAT thu hộ ${thang}`, value: money(bd[1].vat), icon: "receipt", tone: "bg-violet-100 text-violet-700", loss: false, sub: "Thuế thu hộ nhà nước, không tính vào doanh thu" },
+    { ct: "giam" as Ct, label: `Giảm giá ${thang}`, value: money(bd[1].giam), icon: "money", tone: "bg-rose-100 text-rose-700", loss: false, sub: "Tổng tiền đã giảm cho khách" },
+    ...(coHomNay ? [{ ct: "ln_ngay" as Ct, label: "Lợi nhuận hôm nay", value: money(profitOf(bd[0])), loss: profitOf(bd[0]) < 0, icon: "trend", tone: "bg-emerald-100 text-emerald-700" }] : []),
+    { ct: "ln" as Ct, label: `Lợi nhuận ${thang}`, value: money(profitOf(bd[1])), loss: profitOf(bd[1]) < 0, icon: "trend", tone: "bg-teal-100 text-teal-700" },
+    { ct: "cong" as Ct, label: `Doanh thu công ${thang}`, value: tach ? money(tach.cong) : "—", icon: "wrench", tone: "bg-sky-100 text-sky-700", loss: false,
       sub: tach ? `Sau chi phí phiếu còn ${money(tach.phan_cong)} · chia cho thợ cuối tháng` : "Cần chạy giai-doan-33.sql" },
-    { label: `Doanh thu phụ tùng ${thang}`, value: tach ? money(tach.pt) : "—", href: "/chia-tien", icon: "box", tone: "bg-amber-100 text-amber-700", loss: false,
+    { ct: "pt" as Ct, label: `Doanh thu phụ tùng ${thang}`, value: tach ? money(tach.pt) : "—", icon: "box", tone: "bg-amber-100 text-amber-700", loss: false,
       sub: tach ? `Lợi nhuận phụ tùng ${money(tach.ln_pt)} · của chủ, không chia` : "Cần chạy giai-doan-33.sql" },
   ];
+  // Số trên ô để đối chiếu với bảng chi tiết
+  const oNgay = { dt: bd[0].rev, vat: bd[0].vat, giam: bd[0].giam, ln: profitOf(bd[0]) };
+  const oKy = { dt: bd[1].rev, vat: bd[1].vat, giam: bd[1].giam, ln: profitOf(bd[1]), cong: tach?.cong, pt: tach?.pt, ln_pt: tach?.ln_pt, phan_cong: tach?.phan_cong };
   return (
     <div className="space-y-4">
       <PageTitle icon={<Icon name="home" />} title="Tổng quan" />
@@ -151,11 +155,21 @@ export default function Dashboard() {
               </div>
             </div>
           );
-          return c.href
-            ? <Link key={c.label} href={c.href} className="card block hover:ring-2 hover:ring-brand-500">{inner}</Link>
-            : <div key={c.label} className="card">{inner}</div>;
+          if ("href" in c && c.href) return <Link key={c.label} href={c.href} className="card block hover:ring-2 hover:ring-brand-500">{inner}</Link>;
+          const ct = (c as { ct: Ct }).ct;
+          return (
+            <button key={c.label} type="button" onClick={() => setMo(mo === ct ? "" : ct)} className={`bare card block text-left w-full ${mo === ct ? "ring-2 ring-brand-500" : ""}`}>
+              {inner}
+              <div className="text-sm font-semibold text-brand-700 mt-1 pl-[3.75rem]">{mo === ct ? "▲ Đóng chi tiết" : "▼ Bấm xem từ đâu"}</div>
+            </button>
+          );
         })}
       </div>
+      {mo && !kxLoi && (
+        <ChiTietTongQuan key={mo + xem.tu + xem.den} loai={mo}
+          tu={mo.endsWith("_ngay") ? today0 : xem.tu} den={mo.endsWith("_ngay") ? today0 : xem.den}
+          ky={mo.endsWith("_ngay") ? "hôm nay" : thang} o={mo.endsWith("_ngay") ? oNgay : oKy} onClose={() => setMo("")} />
+      )}
       <div className="card">
         <h2 className="font-semibold text-navy-900">Doanh thu và lợi nhuận 6 tháng đến tháng {Number(xem.den.slice(5, 7))}/{xem.den.slice(0, 4)}</h2>
         <BarChart data={months} />
@@ -187,6 +201,97 @@ export default function Dashboard() {
         )}
       </div>
     </div>
+  );
+}
+
+type Ct = "dt_ngay" | "dt" | "vat" | "giam" | "ln_ngay" | "ln" | "cong" | "pt";
+type DongPhieu = { id: string; code: number; ngay: string; khach: string; bien: string; dt: number; giam: number; vat: number; von: number;
+  vat_tu: number; thue_ngoai: number; khac: number; chi: number; ln: number; dt_cong: number; dt_pt: number; ln_pt: number; phan_cong: number };
+
+/** Khung chi tiết: máy tính hiện ngay dưới lưới thẻ; điện thoại (<640px) là bảng trượt từ dưới lên */
+function KhungChiTiet({ tieuDe, onClose, children }: { tieuDe: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-navy-900/50 sm:static sm:z-auto sm:bg-transparent" onClick={onClose}>
+      <div className="absolute bottom-0 inset-x-0 max-h-[85vh] overflow-y-auto overscroll-contain rounded-t-3xl bg-white p-4 pb-8 space-y-3 sm:static sm:max-h-none sm:overflow-visible sm:rounded-2xl sm:shadow-[var(--shadow-card)] sm:pb-4"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-between items-center gap-2 sticky -top-4 sm:static bg-white py-1 z-[1]">
+          <b className="text-navy-900">{tieuDe}</b>
+          <button type="button" onClick={onClose} className="btn-secondary text-sm shrink-0">Đóng</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Chi tiết từng phiếu tạo nên số trên ô. Cùng điều kiện bao_cao_phieu / bao_cao_tach:
+ *  phiếu đã hoàn thành, không hủy, theo ngày hoàn thành (paid_at). Chỉ đọc. */
+function ChiTietTongQuan({ loai, tu, den, ky, o, onClose }: { loai: Ct; tu: string; den: string; ky: string;
+  o: { dt: number; vat: number; giam: number; ln: number; cong?: number; pt?: number; ln_pt?: number; phan_cong?: number }; onClose: () => void }) {
+  const [rows, setRows] = useState<DongPhieu[] | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    (async () => {
+      const r = await supabase.from("repair_orders").select("id, code, paid_at, customers(name), vehicles(plate), repair_costs(amount, kind, da_huy), repair_items(kind, qty, repair_item_costs(cost_price))")
+        .eq("stock_deducted", true).eq("da_huy", false).gte("paid_at", tu).lte("paid_at", den).order("paid_at", { ascending: false }).limit(1000);
+      if (r.error) return setErr(r.error.message);
+      type O = { id: string; code: number; paid_at: string; customers: { name: string } | null; vehicles: { plate: string } | null;
+        repair_costs: { amount: number; kind: string; da_huy: boolean }[]; repair_items: { kind: string; qty: number; repair_item_costs: { cost_price: number } | { cost_price: number }[] | null }[] };
+      const ds = r.data as unknown as O[];
+      const kq = await Promise.all(ds.map(async (x) => {
+        const [t, tc] = await Promise.all([supabase.rpc("tinh_tong_phieu", { p_order: x.id }), supabase.rpc("tach_phieu", { p_order: x.id })]);
+        const tt = (t.data as Record<string, number>[] | null)?.[0];
+        const tp = (tc.data as Record<string, number>[] | null)?.[0];
+        const cp = x.repair_costs.filter((c) => !c.da_huy);
+        const sumK = (k: string) => cp.filter((c) => c.kind === k).reduce((s, c) => s + Number(c.amount), 0);
+        const von = x.repair_items.filter((i) => i.kind === "part").reduce((s, i) => { const c = i.repair_item_costs; return s + Number(i.qty) * Number((Array.isArray(c) ? c[0]?.cost_price : c?.cost_price) ?? 0); }, 0);
+        const dt = Number(tt?.doanh_thu ?? 0), vat_tu = sumK("vat_tu"), thue_ngoai = sumK("thue_ngoai"), khac = sumK("khac");
+        return { id: x.id, code: x.code, ngay: x.paid_at, khach: x.customers?.name ?? "", bien: x.vehicles?.plate ?? "", dt, giam: Number(tt?.giam_gia ?? 0), vat: Number(tt?.vat ?? 0), von,
+          vat_tu, thue_ngoai, khac, chi: vat_tu + thue_ngoai + khac, ln: dt - von - vat_tu - thue_ngoai - khac,
+          dt_cong: Number(tp?.dt_cong ?? 0), dt_pt: Number(tp?.dt_pt ?? 0), ln_pt: Number(tp?.ln_pt ?? 0), phan_cong: Number(tp?.phan_cong ?? 0) };
+      }));
+      setRows(kq);
+    })();
+  }, [tu, den]);
+  const sum = (k: keyof DongPhieu) => (rows ?? []).reduce((s, x) => s + Number(x[k]), 0);
+  const cot: Record<Ct, { tieu: string; chinh: keyof DongPhieu; phu: [string, keyof DongPhieu][]; o?: number }> = {
+    dt_ngay: { tieu: "Doanh thu hôm nay từ các phiếu", chinh: "dt", phu: [["Giảm giá", "giam"]], o: o.dt },
+    dt: { tieu: `Doanh thu ${ky} từ các phiếu`, chinh: "dt", phu: [["Giảm giá", "giam"]], o: o.dt },
+    vat: { tieu: `VAT thu hộ ${ky} theo phiếu`, chinh: "vat", phu: [], o: o.vat },
+    giam: { tieu: `Giảm giá ${ky} theo phiếu`, chinh: "giam", phu: [], o: o.giam },
+    ln_ngay: { tieu: "Lợi nhuận hôm nay từ các phiếu", chinh: "ln", phu: [["Doanh thu", "dt"], ["Giá vốn phụ tùng", "von"], ["Vật tư tiêu hao", "vat_tu"], ["Thuê ngoài", "thue_ngoai"], ["Chi phí khác", "khac"]], o: o.ln },
+    ln: { tieu: `Lợi nhuận ${ky} từ các phiếu`, chinh: "ln", phu: [["Doanh thu", "dt"], ["Giá vốn phụ tùng", "von"], ["Vật tư tiêu hao", "vat_tu"], ["Thuê ngoài", "thue_ngoai"], ["Chi phí khác", "khac"]], o: o.ln },
+    cong: { tieu: `Doanh thu công ${ky} theo phiếu`, chinh: "dt_cong", phu: [["Chi phí phiếu", "chi"], ["Còn lại sau chi phí", "phan_cong"]], o: o.cong },
+    pt: { tieu: `Doanh thu phụ tùng ${ky} theo phiếu`, chinh: "dt_pt", phu: [["Giá vốn phụ tùng", "von"], ["Lợi nhuận phụ tùng", "ln_pt"]], o: o.pt },
+  };
+  const c = cot[loai];
+  const shown = (rows ?? []).filter((x) => Math.round(Number(x[c.chinh])) !== 0 || c.phu.some(([, k]) => Math.round(Number(x[k])) !== 0));
+  const tong = sum(c.chinh);
+  return (
+    <KhungChiTiet tieuDe={c.tieu} onClose={onClose}>
+      <Toast text={err} onClose={() => setErr("")} />
+      <p className="text-xs text-slate-500">Chỉ tính phiếu đã hoàn thành, không tính phiếu hủy, theo ngày hoàn thành. Bấm mã phiếu để mở.{(loai === "ln" || loai === "ln_ngay") ? " Lợi nhuận = doanh thu − giá vốn phụ tùng − chi phí phiếu (chưa trừ tiền nhà, lương…)." : ""}</p>
+      {!rows ? <LoadingBlock rows={2} /> : shown.length === 0 ? <p className="text-sm text-slate-500">Không có phiếu nào trong kỳ này.</p> : <>
+        <ul className="divide-y divide-slate-100">
+          {shown.map((x) => (
+            <li key={x.id} className="py-2 flex justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <div><Link href={`/tiep-nhan/${x.id}`} className="font-semibold text-brand-700 underline">PT{String(x.code).padStart(4, "0")}</Link>
+                  <span className="text-slate-500"> · {x.ngay.split("-").reverse().join("/")}{x.bien ? ` · ${x.bien}` : ""}{x.khach ? ` · ${x.khach}` : ""}</span></div>
+                {c.phu.length > 0 && <div className="text-slate-500">{c.phu.filter(([, k]) => Math.round(Number(x[k])) !== 0).map(([n, k]) => `${n} ${money(Number(x[k]))}`).join(" · ")}</div>}
+              </div>
+              <b className={`shrink-0 tabular-nums ${Number(x[c.chinh]) < 0 ? "text-red-700" : "text-navy-900"}`}>{money(Number(x[c.chinh]))}</b>
+            </li>
+          ))}
+        </ul>
+        <div className="border-t border-slate-200 pt-2 text-sm space-y-1">
+          {c.phu.map(([n, k]) => <div key={k} className="flex justify-between"><span>Cộng {n.toLowerCase()}</span><span className="tabular-nums">{money(sum(k))}</span></div>)}
+          <div className="flex justify-between font-bold text-base"><span>Tổng ({shown.length} phiếu)</span><span className={`tabular-nums ${tong < 0 ? "text-red-700" : ""}`}>{money(tong)}</span></div>
+          {c.o !== undefined && Math.round(tong) !== Math.round(c.o) && <p className="text-red-700 font-semibold">Lệch với số trên ô: ô {money(c.o)}, bảng {money(tong)}.</p>}
+          {(loai === "cong" || loai === "pt") && <Link href="/chia-tien" className="text-brand-700 underline inline-flex items-center min-h-11">Xem chia tiền</Link>}
+        </div>
+      </>}
+    </KhungChiTiet>
   );
 }
 
