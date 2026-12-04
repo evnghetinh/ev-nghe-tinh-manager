@@ -154,6 +154,364 @@ function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; chi
   );
 }
 
+/** Hàng vào kho KHÔNG qua trang Nhập hàng: tồn đầu khi thêm phụ tùng + kiểm kê tăng (sổ kho).
+ *  Sổ kho không lưu giá nên tính theo giá nhập HIỆN TẠI của món (part_costs). Chỉ đọc. */
+type ThemTay = { id: string; created_at: string; part_id: string | null; ten: string; ma: string | null; loai: string; sl: number; dv: string; nguoi: string | null; ghi_chu: string | null; gia: number; tien: number };
+async function taiThemTay(tu: string, den: string): Promise<ThemTay[]> {
+  const l = await supabase.from("stock_ledger").select("id, created_at, part_id, part_name, part_code, loai, so_luong, don_vi, created_by_name, ghi_chu")
+    .in("loai", ["ton_dau", "kiem_ke"]).gt("so_luong", 0)
+    .gte("created_at", `${tu}T00:00:00+07:00`).lte("created_at", `${den}T23:59:59.999+07:00`).order("created_at", { ascending: false }).limit(1000);
+  if (l.error) throw new Error(l.error.message);
+  const c = await supabase.from("part_costs").select("part_id, cost_price");
+  if (c.error) throw new Error(c.error.message);
+  const gm = new Map((c.data ?? []).map((x) => [x.part_id as string, Number(x.cost_price)]));
+  // Bỏ dòng "tồn đầu kỳ" hệ thống tự tạo lúc bắt đầu dùng sổ kho (hàng có sẵn từ trước, không phải nhập mới)
+  return (l.data as { id: string; created_at: string; part_id: string | null; part_name: string; part_code: string | null; loai: string; so_luong: number; don_vi: string; created_by_name: string | null; ghi_chu: string | null }[])
+    .filter((x) => !(x.loai === "ton_dau" && (x.ghi_chu ?? "").startsWith("Tồn đầu kỳ (lúc bắt đầu dùng sổ kho)")))
+    .map((x) => {
+    const gia = x.part_id ? gm.get(x.part_id) ?? 0 : 0;
+    return { id: x.id, created_at: x.created_at, part_id: x.part_id, ten: x.part_name, ma: x.part_code, loai: x.loai, sl: Number(x.so_luong), dv: x.don_vi, nguoi: x.created_by_name, ghi_chu: x.ghi_chu, gia, tien: Math.round(Number(x.so_luong) * gia) };
+  });
+}
+
+const ngayVN = (d: string) => d.split("-").reverse().join("/");
+const gioVN = (s: string) => new Date(s).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
+
+/** Khung chi tiết: máy tính hiện ngay dưới 3 ô; điện thoại (<640px) là bảng trượt từ dưới lên */
+function KhungChiTiet({ tieuDe, onClose, children }: { tieuDe: string; onClose: () => void; children: React.ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 bg-navy-900/50 sm:static sm:z-auto sm:bg-transparent" onClick={onClose}>
+      <div className="absolute bottom-0 inset-x-0 max-h-[85vh] overflow-y-auto overscroll-contain rounded-t-3xl bg-white p-4 pb-8 space-y-3 sm:static sm:max-h-none sm:overflow-visible sm:rounded-2xl sm:shadow-[var(--shadow-card)] sm:pb-4"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-between items-center gap-2 sticky -top-4 sm:static bg-white py-1 z-[1]">
+          <b className="text-navy-900">{tieuDe}</b>
+          <button type="button" onClick={onClose} className="btn-secondary text-sm shrink-0">Đóng</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** Chi tiết tiền hàng trong kho hiện tại: cùng công thức gia_tri_ton (tồn × giá nhập hiện tại, làm tròn từng món) */
+function ChiTietKho({ tongO, onClose }: { tongO: number | null; onClose: () => void }) {
+  type R = { id: string; name: string; code: string | null; stock: number; dv: string; gia: number; ban: number; gt: number; co: boolean; an: boolean };
+  const [rows, setRows] = useState<R[] | null>(null);
+  const [err, setErr] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    (async () => {
+      const p = await supabase.from("parts").select("id, name, code, stock, sale_price, don_vi_ban, is_hidden");
+      const g = await supabase.rpc("gia_tri_ton");
+      if (p.error || g.error) return setErr((p.error ?? g.error)!.message);
+      const gm = new Map((g.data as GiaTri[]).map((x) => [x.part_id, x]));
+      setRows((p.data as { id: string; name: string; code: string | null; stock: number; sale_price: number; don_vi_ban: string; is_hidden: boolean }[])
+        .filter((x) => Number(x.stock) !== 0)
+        .map((x) => { const v = gm.get(x.id); return { id: x.id, name: x.name, code: x.code, stock: Number(x.stock), dv: x.don_vi_ban, gia: Number(v?.gia_von ?? 0), ban: Number(x.sale_price), gt: Number(v?.gia_tri_von ?? 0), co: !!v?.co_gia_nhap, an: x.is_hidden }; })
+        .sort((a, b) => b.gt - a.gt));
+    })();
+  }, []);
+  const tong = (rows ?? []).reduce((s, x) => s + x.gt, 0);
+  const tk = q.split(/\s+/).map(squash).filter(Boolean);
+  const shown = (rows ?? []).filter((x) => tk.every((k) => squash(`${x.name} ${x.code ?? ""}`).includes(k)));
+  return (
+    <KhungChiTiet tieuDe="Tiền hàng trong kho gồm những gì (hiện tại)" onClose={onClose}>
+      <Toast text={err} onClose={() => setErr("")} />
+      {!rows ? <LoadingBlock rows={2} /> : <>
+        <input type="search" placeholder="Tìm món (không cần dấu)..." aria-label="Tìm món trong kho" className="w-full border px-3 py-2 min-h-11" value={q} onChange={(e) => setQ(e.target.value)} />
+        <p className="text-sm text-slate-600">{rows.length} món có tồn · tổng <b className="text-navy-900">{money(tong)}</b> (tồn × giá nhập hiện tại, món nhiều tiền nhất ở trên)</p>
+        {tongO !== null && Math.round(tong) !== Math.round(tongO) && <p className="text-sm text-red-700 font-semibold">Lệch với ô tổng: ô {money(tongO)}, bảng {money(tong)} (lệch {money(tong - tongO)}).</p>}
+        <ul className="divide-y divide-slate-100">
+          {shown.map((x) => (
+            <li key={x.id} className="py-2 flex justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <Link href={`/phu-tung/${x.id}`} className="font-medium text-brand-700 break-words">{x.name}</Link>
+                {x.code && <span className="text-slate-500"> · {x.code}</span>}{x.an && <span className="text-amber-700"> (đã ẩn)</span>}
+                <div className="text-slate-500">
+                  <span className={x.stock < 0 ? "text-red-700 font-semibold" : ""}>Tồn {qtyText(x.stock)} {x.dv}{x.stock < 0 ? " (tồn âm)" : ""}</span>
+                  {" × "}{x.co ? `giá nhập ${money2(x.gia)}` : <span className="text-red-700 font-semibold">chưa có giá nhập</span>}
+                  {` · giá bán ${money(x.ban)}`}
+                </div>
+              </div>
+              <b className={`shrink-0 tabular-nums ${x.gt < 0 ? "text-red-700" : "text-navy-900"}`}>{money(x.gt)}</b>
+            </li>
+          ))}
+          {shown.length === 0 && <li className="py-2 text-sm text-slate-500">Không có món nào khớp.</li>}
+        </ul>
+        <div className="flex justify-between font-bold border-t border-slate-200 pt-2"><span>Tổng tiền hàng trong kho</span><span className="tabular-nums">{money(tong)}</span></div>
+      </>}
+    </KhungChiTiet>
+  );
+}
+
+/** Chi tiết các lần nhập trong kỳ (theo ngày nhập). Lần đã hủy hiện mờ, không cộng tổng. */
+function ChiTietNhap({ tu, den, ky, tongO, tayO, onClose }: { tu: string; den: string; ky: string; tongO: number | null; tayO: number | null; onClose: () => void }) {
+  type Lan = { id: string; imported_on: string; created_at: string; supplier: string | null; created_by_name: string | null; note: string | null; total: number; da_huy: boolean; huy_ly_do: string | null;
+    stock_import_items: { name: string; code: string | null; qty: number; cost_price: number }[] };
+  const [rows, setRows] = useState<Lan[] | null>(null);
+  const [err, setErr] = useState("");
+  const [mo, setMo] = useState<string | null>(null);
+  const [tay, setTay] = useState<ThemTay[] | null>(null);
+  useEffect(() => { taiThemTay(tu, den).then(setTay, (e: Error) => setErr(e.message)); }, [tu, den]);
+  useEffect(() => {
+    supabase.from("stock_imports").select("id, imported_on, created_at, supplier, created_by_name, note, total, da_huy, huy_ly_do, stock_import_items(name, code, qty, cost_price)")
+      .gte("imported_on", tu).lte("imported_on", den).order("imported_on", { ascending: false }).order("created_at", { ascending: false }).limit(500)
+      .then((r) => { if (r.error) setErr(r.error.message); else setRows(r.data as unknown as Lan[]); });
+  }, [tu, den]);
+  const tong = (rows ?? []).filter((n) => !n.da_huy).reduce((s, n) => s + Number(n.total), 0);
+  const tongTay = (tay ?? []).reduce((s, x) => s + x.tien, 0);
+  return (
+    <KhungChiTiet tieuDe={`Hàng nhập vào kho ${ky}`} onClose={onClose}>
+      <Toast text={err} onClose={() => setErr("")} />
+      <b className="text-navy-900 block">1. Qua trang Nhập hàng</b>
+      {!rows ? <LoadingBlock rows={2} /> : rows.length === 0 ? <p className="text-sm text-slate-500">Không có lần nhập nào trong kỳ này.</p> : <>
+        <p className="text-xs text-slate-500">Bấm vào một lần nhập để xem các món. <Link href="/nhap-hang" className="text-brand-700 underline">Mở trang Nhập hàng</Link></p>
+        <ul className="space-y-2">
+          {rows.map((n) => (
+            <li key={n.id} className={`border border-slate-200 rounded-xl text-sm ${n.da_huy ? "opacity-50" : ""}`}>
+              <button type="button" onClick={() => setMo(mo === n.id ? null : n.id)} className="bare w-full text-left p-3 flex justify-between gap-2 min-h-11">
+                <div className="min-w-0">
+                  <div className="font-semibold text-navy-900 break-words">{n.supplier || "Không ghi nhà cung cấp"}{n.da_huy && <span className="ml-2 text-red-700">(đã hủy{n.huy_ly_do ? `: ${n.huy_ly_do}` : ""})</span>}</div>
+                  <div className="text-slate-500">Ngày nhập {ngayVN(n.imported_on)} · ghi lúc {gioVN(n.created_at)}{n.created_by_name ? ` · người nhập: ${n.created_by_name}` : ""}</div>
+                  {n.note && <div className="text-slate-500 break-words">Ghi chú: {n.note}</div>}
+                </div>
+                <div className="text-right shrink-0">
+                  <b className={`tabular-nums ${n.da_huy ? "line-through" : "text-navy-900"}`}>{money(Number(n.total))}</b>
+                  <div className="text-xs text-brand-700">{mo === n.id ? "▲ Ẩn món" : `▼ ${n.stock_import_items.length} món`}</div>
+                </div>
+              </button>
+              {mo === n.id && (
+                <ul className="px-3 pb-3 space-y-1">
+                  {n.stock_import_items.map((it, i) => (
+                    <li key={i} className="flex justify-between gap-2 border-t border-slate-100 pt-1">
+                      <div className="min-w-0">
+                        <div className="break-words text-navy-900">{it.name}{it.code ? <span className="text-slate-500"> · {it.code}</span> : null}</div>
+                        <div className="text-slate-500">SL {qtyText(Number(it.qty))} × {money(Number(it.cost_price))}</div>
+                      </div>
+                      <span className="shrink-0 tabular-nums">{money(Number(it.qty) * Number(it.cost_price))}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+        <div className="flex justify-between font-bold border-t border-slate-200 pt-2"><span>Cộng qua Nhập hàng (không tính lần hủy)</span><span className="tabular-nums">{money(tong)}</span></div>
+        {tongO !== null && Math.round(tong) !== Math.round(tongO) && <p className="text-sm text-red-700 font-semibold">Lệch với ô tổng: ô {money(tongO)}, bảng {money(tong)}.</p>}
+      </>}
+      <b className="text-navy-900 block pt-2">2. Thêm phụ tùng (tồn đầu) và kiểm kê tăng</b>
+      <p className="text-xs text-slate-500">Sổ kho không lưu giá lúc thêm, nên tính theo giá nhập hiện tại của món.</p>
+      {!tay ? <LoadingBlock rows={1} /> : tay.length === 0 ? <p className="text-sm text-slate-500">Không có lần thêm tay nào trong kỳ này.</p> : <>
+        <ul className="divide-y divide-slate-100">
+          {tay.map((x) => (
+            <li key={x.id} className="py-2 flex justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                {x.part_id ? <Link href={`/phu-tung/${x.part_id}`} className="font-medium text-brand-700 break-words">{x.ten}</Link> : <span className="font-medium break-words">{x.ten}</span>}
+                {x.ma && <span className="text-slate-500"> · {x.ma}</span>}
+                <div className="text-slate-500">{x.loai === "ton_dau" ? "Tồn đầu khi thêm phụ tùng" : "Kiểm kê tăng"} · {gioVN(x.created_at)}{x.nguoi ? ` · ${x.nguoi}` : ""}</div>
+                <div className="text-slate-500">SL {qtyText(x.sl)} {x.dv} × {x.gia > 0 ? money2(x.gia) : <span className="text-red-700 font-semibold">chưa có giá nhập</span>}{x.ghi_chu ? ` · ${x.ghi_chu}` : ""}</div>
+              </div>
+              <b className="shrink-0 tabular-nums text-navy-900">{money(x.tien)}</b>
+            </li>
+          ))}
+        </ul>
+        <div className="flex justify-between font-bold border-t border-slate-200 pt-2"><span>Cộng thêm tay</span><span className="tabular-nums">{money(tongTay)}</span></div>
+        {tayO !== null && Math.round(tongTay) !== Math.round(tayO) && <p className="text-sm text-red-700 font-semibold">Lệch với ô tổng: ô {money(tayO)}, bảng {money(tongTay)}.</p>}
+      </>}
+      {rows && tay && <div className="flex justify-between font-bold text-lg border-t-2 border-slate-300 pt-2"><span>Tổng hàng nhập vào kho</span><span className="tabular-nums">{money(tong + tongTay)}</span></div>}
+    </KhungChiTiet>
+  );
+}
+
+/** Chi tiết phụ tùng bán ra: cùng điều kiện bao_cao_tach (phiếu đã hoàn thành, không hủy, theo ngày hoàn thành paid_at) */
+function ChiTietBan({ tu, den, ky, o, onClose }: { tu: string; den: string; ky: string; o: { dt: number; von: number; ln: number } | null; onClose: () => void }) {
+  type Item = { name: string; kind: string; qty: number; unit_price: number; don_vi: string | null; repair_item_costs: { cost_price: number } | { cost_price: number }[] | null };
+  type Phieu = { id: string; code: number; paid_at: string; vehicles: { plate: string } | null; repair_items: Item[] };
+  type Dong = { key: string; oid: string; code: number; ngay: string; bien: string; ten: string; sl: number; dv: string; gia: number; tien: number; von: number };
+  const [rows, setRows] = useState<Dong[] | null>(null);
+  const [err, setErr] = useState("");
+  const [gom, setGom] = useState(false);
+  useEffect(() => {
+    supabase.from("repair_orders").select("id, code, paid_at, vehicles(plate), repair_items(name, kind, qty, unit_price, don_vi, repair_item_costs(cost_price))")
+      .eq("stock_deducted", true).eq("da_huy", false).gte("paid_at", tu).lte("paid_at", den).order("paid_at", { ascending: false }).limit(1000)
+      .then((r) => {
+        if (r.error) return setErr(r.error.message);
+        const gv = (x: Item) => { const c = x.repair_item_costs; return Number((Array.isArray(c) ? c[0]?.cost_price : c?.cost_price) ?? 0); };
+        setRows((r.data as unknown as Phieu[]).flatMap((p) => p.repair_items.filter((i) => i.kind === "part").map((i, n) => ({
+          key: p.id + n, oid: p.id, code: p.code, ngay: p.paid_at, bien: p.vehicles?.plate ?? "", ten: i.name, sl: Number(i.qty), dv: i.don_vi ?? "",
+          gia: Number(i.unit_price), tien: Number(i.qty) * Number(i.unit_price), von: Number(i.qty) * gv(i) }))));
+      });
+  }, [tu, den]);
+  const tongTien = (rows ?? []).reduce((s, x) => s + x.tien, 0);
+  const tongVon = (rows ?? []).reduce((s, x) => s + x.von, 0);
+  // Giảm giá (dòng + cả phiếu phân bổ cho phụ tùng, và phần VAT nếu giá đã gồm VAT) = tổng dòng − doanh thu phụ tùng trên ô
+  const giam = o ? tongTien - o.dt : 0;
+  const nhom = Object.values((rows ?? []).reduce<Record<string, { ten: string; sl: number; dv: string; tien: number; von: number }>>((m, x) => {
+    const k = squash(x.ten); const g = m[k] ?? (m[k] = { ten: x.ten, sl: 0, dv: x.dv, tien: 0, von: 0 });
+    g.sl += x.sl; g.tien += x.tien; g.von += x.von; return m;
+  }, {})).sort((a, b) => b.tien - a.tien);
+  return (
+    <KhungChiTiet tieuDe={`Phụ tùng bán ra ${ky}`} onClose={onClose}>
+      <Toast text={err} onClose={() => setErr("")} />
+      <div className="flex gap-2">
+        <button type="button" onClick={() => setGom(false)} className={`text-sm ${gom ? "btn-secondary" : "btn-primary"}`}>Từng dòng</button>
+        <button type="button" onClick={() => setGom(true)} className={`text-sm ${gom ? "btn-primary" : "btn-secondary"}`}>Gom theo món</button>
+      </div>
+      <p className="text-xs text-slate-500">Theo ngày hoàn thành phiếu. Tiền từng dòng = SL × giá bán, chưa trừ giảm giá.</p>
+      {!rows ? <LoadingBlock rows={2} /> : rows.length === 0 ? <p className="text-sm text-slate-500">Không có phụ tùng nào bán ra trong kỳ này.</p> : <>
+        <ul className="divide-y divide-slate-100">
+          {!gom && rows.map((x) => (
+            <li key={x.key} className="py-2 flex justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <div className="text-slate-500">{ngayVN(x.ngay)} · <Link href={`/tiep-nhan/${x.oid}`} className="text-brand-700 underline">PT{String(x.code).padStart(4, "0")}</Link>{x.bien ? ` · ${x.bien}` : ""}</div>
+                <div className="break-words text-navy-900 font-medium">{x.ten}</div>
+                <div className="text-slate-500">{qtyText(x.sl)}{x.dv ? ` ${x.dv}` : ""} × {money(x.gia)} · vốn {money(x.von)}</div>
+              </div>
+              <div className="text-right shrink-0 tabular-nums">
+                <div className="font-semibold">{money(x.tien)}</div>
+                <div className={x.tien - x.von < 0 ? "text-red-700" : "text-green-700"}>lãi {money(x.tien - x.von)}</div>
+              </div>
+            </li>
+          ))}
+          {gom && nhom.map((g) => (
+            <li key={g.ten} className="py-2 flex justify-between gap-3 text-sm">
+              <div className="min-w-0">
+                <div className="break-words text-navy-900 font-medium">{g.ten}</div>
+                <div className="text-slate-500">Tổng SL {qtyText(g.sl)}{g.dv ? ` ${g.dv}` : ""} · vốn {money(g.von)}</div>
+              </div>
+              <div className="text-right shrink-0 tabular-nums">
+                <div className="font-semibold">{money(g.tien)}</div>
+                <div className={g.tien - g.von < 0 ? "text-red-700" : "text-green-700"}>lãi {money(g.tien - g.von)}</div>
+              </div>
+            </li>
+          ))}
+        </ul>
+        <div className="border-t border-slate-200 pt-2 text-sm space-y-1">
+          <div className="flex justify-between"><span>Cộng tiền các dòng</span><span className="tabular-nums">{money(tongTien)}</span></div>
+          {o && Math.round(giam) !== 0 && <div className="flex justify-between text-rose-700"><span>Giảm giá phân bổ cho phụ tùng</span><span className="tabular-nums">−{money(giam)}</span></div>}
+          <div className="flex justify-between font-bold"><span>Doanh thu phụ tùng</span><span className="tabular-nums">{money(o ? o.dt : tongTien)}</span></div>
+          <div className="flex justify-between"><span>Giá vốn đã xuất</span><span className="tabular-nums">{money(tongVon)}</span></div>
+          <div className="flex justify-between font-bold"><span>Lợi nhuận phụ tùng</span><span className={`tabular-nums ${(o ? o.dt : tongTien) - tongVon < 0 ? "text-red-700" : "text-green-700"}`}>{money((o ? o.dt : tongTien) - tongVon)}</span></div>
+          {o && (Math.round(tongVon) !== Math.round(o.von) || Math.round(o.dt - tongVon) !== Math.round(o.ln)) && <p className="text-red-700 font-semibold">Lệch với ô tổng: giá vốn ô {money(o.von)} / bảng {money(tongVon)}; lợi nhuận ô {money(o.ln)} / bảng {money(o.dt - tongVon)}.</p>}
+        </div>
+      </>}
+    </KhungChiTiet>
+  );
+}
+
+/** Tổng quan kho (chỉ Chủ, chỉ đọc): tiền hàng trong kho hiện tại, tiền nhập trong kỳ, phụ tùng bán ra trong kỳ */
+function TongQuanKho() {
+  const today = new Date().toLocaleDateString("sv-SE");
+  const [kx, setKx] = useState({ tu: today.slice(0, 8) + "01", den: today });
+  const kxLoi = !kx.tu || !kx.den ? "Hãy chọn đủ Từ ngày và Đến ngày." : kx.den > today ? "Đến ngày không được sau hôm nay." : kx.tu > kx.den ? "Từ ngày phải trước hoặc bằng Đến ngày." : "";
+  const [xem, setXem] = useState(kx);
+  const [kho, setKho] = useState<{ von: number; ban: number; con: number; thieu: number } | null>(null);
+  const [nhap, setNhap] = useState<{ tong: number; lan: number; tay: number; soTay: number } | null>(null);
+  const [ban, setBan] = useState<{ dt: number; von: number; ln: number; thieu: number } | null>(null);
+  const [err, setErr] = useState("");
+  const [mo, setMo] = useState<"" | "kho" | "nhap" | "ban">("");
+
+  // Tiền hàng trong kho: luôn là số hiện tại
+  useEffect(() => {
+    supabase.rpc("tong_gia_tri_ton").then((r) => {
+      const k = (r.data as { tong_von: number; tong_ban: number; so_con_hang: number; so_thieu_gia: number }[] | null)?.[0];
+      if (r.error) setErr(r.error.message + " (đã chạy giai-doan-24.sql chưa?)");
+      else if (k) setKho({ von: Number(k.tong_von), ban: Number(k.tong_ban), con: Number(k.so_con_hang), thieu: Number(k.so_thieu_gia) });
+    });
+  }, []);
+
+  // Số theo kỳ
+  useEffect(() => {
+    if (kxLoi) return;
+    let huy = false;
+    (async () => {
+      const n = await supabase.from("stock_imports").select("total").eq("da_huy", false).gte("imported_on", kx.tu).lte("imported_on", kx.den);
+      let tay: ThemTay[] = [];
+      try { tay = await taiThemTay(kx.tu, kx.den); } catch (e) { if (!huy) setErr((e as Error).message); }
+      const t = await supabase.rpc("bao_cao_tach", { p_tu: kx.tu, p_den: kx.den, p_nhom: "thang" });
+      if (huy) return;
+      if (n.error || t.error) setErr((n.error ?? t.error)!.message + (t.error ? " (đã chạy giai-doan-33.sql chưa?)" : ""));
+      setNhap(n.error ? null : { tong: (n.data ?? []).reduce((s, x) => s + Number(x.total), 0), lan: (n.data ?? []).length, tay: tay.reduce((s, x) => s + x.tien, 0), soTay: tay.length });
+      const rows = (t.data ?? []) as { dt_pt: number; gia_von_pt: number; ln_pt: number; pt_thieu_gia: number }[];
+      setBan(t.error ? null : rows.reduce((a, x) => ({ dt: a.dt + Number(x.dt_pt), von: a.von + Number(x.gia_von_pt), ln: a.ln + Number(x.ln_pt), thieu: a.thieu + Number(x.pt_thieu_gia) }), { dt: 0, von: 0, ln: 0, thieu: 0 }));
+      setXem({ tu: kx.tu, den: kx.den });
+    })();
+    return () => { huy = true; };
+  }, [kx.tu, kx.den, kxLoi]);
+
+  const dmy = (d: string) => d.split("-").reverse().join("/");
+  const cuoiThang = (d: string) => { const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)); return `${d.slice(0, 8)}${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`; };
+  const tronThang = xem.tu.endsWith("-01") && xem.tu.slice(0, 7) === xem.den.slice(0, 7) && (xem.den === cuoiThang(xem.tu) || xem.den === today);
+  const ky = tronThang ? (xem.tu.slice(0, 7) === today.slice(0, 7) ? "tháng này" : `tháng ${Number(xem.tu.slice(5, 7))}/${xem.tu.slice(0, 4)}`) : `từ ${dmy(xem.tu).slice(0, 5)} đến ${dmy(xem.den)}`;
+  const chonThang = (y: number, m: number) => {
+    const d = new Date(y, m - 1, 1);
+    const tu = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+    if (tu > today) return;
+    setKx({ tu, den: cuoiThang(tu) > today ? today : cuoiThang(tu) });
+  };
+  const goc = kx.tu || today;
+  const doiThang = (n: number) => chonThang(Number(goc.slice(0, 4)), Number(goc.slice(5, 7)) + n);
+  const sauLaTuongLai = new Date(Number(goc.slice(0, 4)), Number(goc.slice(5, 7)), 1).toLocaleDateString("sv-SE") > today;
+  const thisY = Number(today.slice(0, 4)), thisM = Number(today.slice(5, 7));
+  const o = "border px-3 min-h-11 text-base rounded-lg bg-white";
+
+  return (
+    <div className="space-y-3">
+      <div className="card !py-3 space-y-2">
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block"><span className="field-label">Từ ngày</span>
+            <input type="date" className={o} value={kx.tu} max={today} onChange={(e) => setKx({ ...kx, tu: e.target.value })} /></label>
+          <label className="block"><span className="field-label">Đến ngày</span>
+            <input type="date" className={o} value={kx.den} max={today} onChange={(e) => setKx({ ...kx, den: e.target.value })} /></label>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => doiThang(-1)} className="btn-secondary !px-4" aria-label="Lùi 1 tháng">‹</button>
+          <button type="button" onClick={() => chonThang(thisY, thisM)} className="btn-secondary text-sm">Tháng này</button>
+          <button type="button" onClick={() => chonThang(thisY, thisM - 1)} className="btn-secondary text-sm">Tháng trước</button>
+          <button type="button" onClick={() => doiThang(1)} disabled={sauLaTuongLai} className="btn-secondary !px-4 disabled:opacity-40" aria-label="Tiến 1 tháng">›</button>
+          {!kxLoi && <span className="text-sm text-slate-600">Đang xem: <b className="text-navy-900">{ky}</b></span>}
+        </div>
+        {kxLoi && <p className="text-sm text-red-700 font-semibold">{kxLoi}</p>}
+      </div>
+      <Toast text={err} onClose={() => setErr("")} />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+        <button type="button" onClick={() => setMo(mo === "kho" ? "" : "kho")} className={`bare card text-left space-y-1 ${mo === "kho" ? "ring-2 ring-brand-500" : ""}`}>
+          <div className="text-sm text-slate-500">Tiền hàng thực tế trong kho (hiện tại)</div>
+          <div className="text-2xl font-bold text-navy-900">{kho ? money(kho.von) : "…"}</div>
+          {kho && <div className="text-xs text-slate-500">{kho.con} loại còn hàng · giá bán dự kiến {money(kho.ban)}</div>}
+          <div className="text-xs text-slate-500">Luôn là số hiện tại, tự giảm khi phiếu hoàn thành xuất kho.</div>
+          {kho && kho.thieu > 0 && <div className="text-xs text-amber-700 font-semibold">Còn {kho.thieu} món chưa có giá nhập (tính 0).</div>}
+          <div className="text-sm font-semibold text-brand-700">{mo === "kho" ? "▲ Đóng chi tiết" : "▼ Bấm xem gồm những gì"}</div>
+        </button>
+        <button type="button" onClick={() => setMo(mo === "nhap" ? "" : "nhap")} className={`bare card text-left space-y-1 ${mo === "nhap" ? "ring-2 ring-brand-500" : ""}`}>
+          <div className="text-sm text-slate-500">Tiền hàng nhập vào kho {ky}</div>
+          <div className="text-2xl font-bold text-navy-900">{nhap ? money(nhap.tong + nhap.tay) : "…"}</div>
+          {nhap && <>
+            <div className="flex justify-between gap-2 text-sm pt-1 border-t border-slate-100"><span className="text-slate-600">Qua Nhập hàng ({nhap.lan} lần)</span><span className="tabular-nums">{money(nhap.tong)}</span></div>
+            <div className="flex justify-between gap-2 text-sm"><span className="text-slate-600">Thêm phụ tùng / kiểm kê tăng ({nhap.soTay})</span><span className="tabular-nums">{money(nhap.tay)}</span></div>
+            <div className="text-xs text-slate-500">Không tính lần nhập đã hủy. Phần thêm tay tính theo giá nhập hiện tại.</div>
+          </>}
+          <div className="text-sm font-semibold text-brand-700">{mo === "nhap" ? "▲ Đóng chi tiết" : "▼ Bấm xem từng lần nhập"}</div>
+        </button>
+        <button type="button" onClick={() => setMo(mo === "ban" ? "" : "ban")} className={`bare card text-left space-y-1 ${mo === "ban" ? "ring-2 ring-brand-500" : ""}`}>
+          <div className="text-sm text-slate-500">Phụ tùng bán ra {ky}</div>
+          <div className="text-2xl font-bold text-navy-900">{ban ? money(ban.dt) : "…"}</div>
+          <div className="text-xs text-slate-500">Doanh thu phụ tùng</div>
+          {ban && <>
+            <div className="flex justify-between gap-2 text-sm pt-1 border-t border-slate-100"><span className="text-slate-600">Giá vốn đã xuất</span><span>{money(ban.von)}</span></div>
+            <div className="flex justify-between gap-2 text-sm font-semibold"><span>Lợi nhuận phụ tùng</span><span className={ban.ln < 0 ? "text-red-700" : "text-green-700"}>{money(ban.ln)}</span></div>
+            {ban.thieu > 0 && <div className="text-xs text-amber-700">Có {ban.thieu} dòng phụ tùng chưa có giá nhập (tính 0).</div>}
+          </>}
+          <div className="text-sm font-semibold text-brand-700">{mo === "ban" ? "▲ Đóng chi tiết" : "▼ Bấm xem bán gì, cho phiếu nào"}</div>
+        </button>
+      </div>
+      {mo === "kho" && <ChiTietKho tongO={kho?.von ?? null} onClose={() => setMo("")} />}
+      {mo === "nhap" && <ChiTietNhap key={xem.tu + xem.den} tu={xem.tu} den={xem.den} ky={ky} tongO={nhap?.tong ?? null} tayO={nhap?.tay ?? null} onClose={() => setMo("")} />}
+      {mo === "ban" && <ChiTietBan key={xem.tu + xem.den} tu={xem.tu} den={xem.den} ky={ky} o={ban} onClose={() => setMo("")} />}
+    </div>
+  );
+}
+
 export default function PartsPage() {
   const isOwner = useRole() === "chu";
   const [list, setList] = useState<Part[]>([]);
@@ -271,6 +629,8 @@ export default function PartsPage() {
           ? <button type="button" onClick={dongForm} className="btn-secondary">Đóng</button>
           : <button type="button" onClick={() => setMoForm(true)} className="btn-primary"><Icon name="plus" />Thêm phụ tùng</button>}
       </div>
+
+      {isOwner && <TongQuanKho />}
 
       {moForm && (
         <form onSubmit={save} className="card grid gap-3 sm:grid-cols-2">
