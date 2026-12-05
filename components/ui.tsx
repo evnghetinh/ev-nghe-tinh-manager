@@ -88,6 +88,7 @@ const icons: Record<string, React.ReactNode> = {
   trend: <path d="m3 17 6-6 4 4 8-9M15 6h6v6" />,
   wrench: <path d="M14.5 6.5a4 4 0 0 0 5 5L10 21a2.1 2.1 0 0 1-3-3l9.5-9.5Z" />,
   alert: <path d="M12 3 2 20h20L12 3Zm0 6v5m0 3v.5" />,
+  heart: <path d="M12 20s-7.5-4.6-7.5-10A4.5 4.5 0 0 1 12 7.3 4.5 4.5 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10Z" />,
   history: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" /><path d="M12 7v5l3 2" /></>,
 };
 export function Icon({ name, className = "w-5 h-5" }: { name: keyof typeof icons | string; className?: string }) {

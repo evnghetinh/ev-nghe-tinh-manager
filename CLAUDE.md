@@ -30,7 +30,7 @@ Luôn tuân theo mọi lần làm việc.
 
 ## 5. SQL
 - Viết để chạy lại an toàn; bật RLS.
-- Lưu thành file `giai-doan-NN.sql`, NN là số tiếp theo (hiện đã có đến giai-doan-35, file kế tiếp là **36**).
+- Lưu thành file `giai-doan-NN.sql`, NN là số tiếp theo (hiện đã có đến giai-doan-36 — Quỹ công đoàn, file kế tiếp là **37**).
 - Mở file bằng Notepad cho người dùng dán vào Supabase.
 - Không dùng drop table, drop column, truncate (trừ chốt chặn bảo vệ).
 

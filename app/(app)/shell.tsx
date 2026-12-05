@@ -18,6 +18,7 @@ const menu = [
   { href: "/so-quy", label: "Sổ quỹ", icon: "money", ownerOnly: true },
   { href: "/von", label: "Vốn", icon: "wallet", ownerOnly: true },
   { href: "/chia-tien", label: "Chia tiền", icon: "users", ownerOnly: true },
+  { href: "/quy-cong-doan", label: "Quỹ công đoàn", icon: "heart" },
   { href: "/nhat-ky", label: "Nhật ký", icon: "history", ownerOnly: true },
   { href: "/cai-dat", label: "Cài đặt", icon: "cog", ownerOnly: true },
 ];

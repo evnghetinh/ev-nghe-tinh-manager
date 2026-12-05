@@ -7,7 +7,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `app/(app)/tiep-nhan/` danh sách phiếu (`danh-sach.tsx`) + `[id]/` chi tiết phiếu:
   `page.tsx` dòng báo giá, thu tiền, hoàn thành; `giam-vat.tsx` giảm giá/VAT; `costs.tsx` chi phí phiếu + lợi nhuận;
   `tach.tsx` tách công/phụ tùng; `ev.tsx` thông tin xe điện; `photos.tsx` ảnh; `part-picker.tsx`; `in/page.tsx` in báo giá
-- `khach-hang/`, `xe/`, `phu-tung/` (+ `[id]` sổ kho), `nhap-hang/`, `cong-no/`, `so-quy/`, `von/`, `chia-tien/`, `nhat-ky/`, `cai-dat/`
+- `khach-hang/`, `xe/`, `phu-tung/` (+ `[id]` sổ kho), `nhap-hang/`, `cong-no/`, `so-quy/`, `von/`, `chia-tien/`, `quy-cong-doan/` (Quỹ công đoàn, Chủ + KTV xem, chỉ Chủ ghi), `nhat-ky/`, `cai-dat/`
 - `components/` ui.tsx (Icon, Toast, PageTitle...), tim-kiem.tsx (ô tìm trên cùng), xe-chon.tsx
 - `lib/` supabase.ts (client), role.tsx (Chủ/Nhân viên), format.ts (tiền, số lượng, đơn vị), gara.ts (thông tin in), photo.ts, tim.ts
 - `giai-doan-NN.sql` các bước nâng cấp CSDL (chạy tay trong Supabase SQL Editor); `bao-mat.sql`; `supabase/schema.sql` (gốc)
@@ -25,6 +25,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `loai_phieu_chi`, `loai_phieu_thu` loại thu/chi (tinh_vao_lai_lo, dong_tien, nhom_chia)
 - `von_gop`, `von_chi_phi_mo_xuong`, `von_chi_phi_van_hanh`, `von_loi_nhuan_cu`, `von_cai_dat` mục Vốn; `von_lien_ket_quy` nối Vốn với Sổ quỹ
 - `chia_tien_ky`, `chia_tien_nguoi` kỳ chia tiền tháng; `du_phong_so` sổ quỹ dự phòng
+- `quy_cong_doan` Quỹ công đoàn: sổ riêng chỉ thêm dòng (thu > 0, chi < 0, hủy = dòng đảo `dao_cua` + `ly_do`); KHÔNG liên quan Sổ quỹ, doanh thu, lợi nhuận, chia tiền
 - `user_roles` vai trò; `ev_ten_hien_thi` tên hiển thị; `ev_ky_thuat_vien`, `ev_phieu_ky_thuat_vien`, `ev_ma_loi`, `ev_kt_*`, `ev_nhat_ky` xe điện
 - `order_photos` ảnh (kho `phieu-anh` riêng tư); `cong_no_ghi_chu`; `phieu_cai_dat`, `phieu_giam_vat_nhat_ky`
 - `nhat_ky_hoat_dong` nhật ký hoạt động (chỉ thêm dòng)
@@ -43,6 +44,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `von_quy_ghi`, `von_huy` Vốn; `bao_cao_phieu` doanh thu, giá vốn, chi phí theo ngày/tháng (Tổng quan, Vốn)
 - `tach_phieu`, `bao_cao_tach` tách công/phụ tùng; `chia_tien_xem_truoc_khoang`, `chia_tien_chot_khoang` (theo khoảng ngày, chặn trùng ngày), `chia_tien_huy`;
   `du_phong_dung`, `du_phong_huy`; `loai_nhom_chia_dat` đổi nhóm chia của loại thu/chi
+- `quy_cong_doan_ghi(p_loai, p_so_tien, p_noi_dung, p_ngay)`, `quy_cong_doan_huy(p_id, p_ly_do)` Quỹ công đoàn (chỉ Chủ, chặn chi quá số dư)
 - `ds_phieu_tiep_nhan` danh sách phiếu (lọc, phân trang ở máy chủ); `tim_kiem_tong` ô tìm; `khach_ho_so` hồ sơ khách
 - Đối chiếu: `phieu_doi_chieu_tong`, `cong_no_doi_chieu`, `so_quy_doi_chieu`, `phieu_huy_doi_chieu`, `doi_chieu_ton`
 
@@ -56,7 +58,8 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - 30 thu chi theo tháng · 31 giảm giá + VAT (hàm tính tổng duy nhất) · 32 tách dòng tiền + nối Vốn
 - 33 tách công/phụ tùng + chia tiền + dự phòng (đã chạy 26/11/2026) · 34 chia tiền theo khoảng ngày, không trùng ngày
 - 35 phiếu thu / chi chọn ngày (ghi bù, chặn ngày tương lai, trước ngày bắt đầu quỹ, trong kỳ chia tiền đã chốt)
-- Không có file 1, 5, 17, 18, 19. **File kế tiếp: giai-doan-36.sql**
+- 36 Quỹ công đoàn (sổ riêng, chỉ Chủ ghi, mọi người xem)
+- Không có file 1, 5, 17, 18, 19. **File kế tiếp: giai-doan-37.sql**
 
 ## 5. Quy tắc ghi sổ tiền
 - Dữ liệu tài chính và kho chỉ thêm dòng; hủy bằng dòng đảo, lý do bắt buộc; không xóa cứng; có người thực hiện + giờ máy chủ.
