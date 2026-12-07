@@ -20,7 +20,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `repair_costs` chi phí phiếu: vat_tu / thue_ngoai / khac, trạng thái ghi quỹ; `repair_cost_logs`, `repair_edit_logs` nhật ký sửa
 - `order_payments` khoản thu của phiếu (thu nhiều lần, hủy bằng dòng đảo)
 - `parts` phụ tùng (tồn, giá bán, đơn vị nhập/bán, hệ số); `stock_ledger` sổ kho nhập xuất
-- `stock_imports`, `stock_import_items`, `stock_import_logs` lần nhập hàng
+- `stock_imports`, `stock_import_items`, `stock_import_logs` lần nhập hàng (`stock_import_items.gia_von_sau`: giá vốn bình quân sau lần "Nhập thêm", giai đoạn 37; dòng cũ trống)
 - `so_quy` sổ quỹ chỉ thêm dòng (thu, chi, chuyển quỹ, kiểm quỹ, đảo); `quy_cai_dat` số dư đầu kỳ; `so_quy_dem` số phiếu
 - `loai_phieu_chi`, `loai_phieu_thu` loại thu/chi (tinh_vao_lai_lo, dong_tien, nhom_chia)
 - `von_gop`, `von_chi_phi_mo_xuong`, `von_chi_phi_van_hanh`, `von_loi_nhuan_cu`, `von_cai_dat` mục Vốn; `von_lien_ket_quy` nối Vốn với Sổ quỹ
@@ -29,7 +29,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `user_roles` vai trò; `ev_ten_hien_thi` tên hiển thị; `ev_ky_thuat_vien`, `ev_phieu_ky_thuat_vien`, `ev_ma_loi`, `ev_kt_*`, `ev_nhat_ky` xe điện
 - `order_photos` ảnh (kho `phieu-anh` riêng tư); `cong_no_ghi_chu`; `phieu_cai_dat`, `phieu_giam_vat_nhat_ky`
 - `nhat_ky_hoat_dong` nhật ký hoạt động (chỉ thêm dòng)
-- View: `so_quy_xem` (số dư sau từng dòng), `so_quy_phan_loai` (nhóm và dòng tiền của từng dòng quỹ)
+- View: `so_quy_xem` (số dư sau từng dòng), `so_quy_phan_loai` (nhóm và dòng tiền của từng dòng quỹ; loai_goc = loại đã ghi, dòng đảo lấy loại dòng gốc — giai đoạn 38)
 
 ## 3. Hàm quan trọng
 - `vai_tro()`, `la_chu()` kiểm tra quyền; `ghi_nhat_ky(...)` ghi nhật ký; `ep_nguoi_thuc_hien()` trigger đặt người + giờ máy chủ
@@ -39,6 +39,7 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - `phieu_them_*`, `phieu_xoa_dong`, `sua_phieu_*`, `khach_tra_hang` sửa dòng phiếu; `phieu_dat_giam_vat` giảm giá/VAT
 - `ghi_khoan_thu`, `thu_no_khach`, `huy_khoan_thu` thu tiền; `cong_no_phieu`, `cong_no_tong` công nợ
 - `chi_phi_phieu_them/sua/ghi_quy`, `chi_phi_huy` chi phí phiếu
+- `nhap_them` nút "Nhập thêm" trên thẻ phụ tùng (1 món: tạo lần nhập + sổ kho + phiếu chi "Nhập hàng trả ngay" nếu trả ngay; giá vốn bình quân gia quyền, giai đoạn 37)
 - `nhap_hang`, `huy_lan_nhap`, `kiem_ke`, `doi_ton`, `doi_don_vi` kho; `tong_gia_tri_ton` giá trị tồn
 - `quy_thiet_lap`, `quy_so_du`, `tao_phieu_thu`, `tao_phieu_chi` (bản thêm `p_ngay` ghi bù ngày, giai đoạn 35; kiểm tra `so_quy_kiem_tra_ngay`), `kiem_quy`, `huy_giao_dich_quy`, `so_quy_phan_loai_lai`, `so_quy_tong_thang`
 - `von_quy_ghi`, `von_huy` Vốn; `bao_cao_phieu` doanh thu, giá vốn, chi phí theo ngày/tháng (Tổng quan, Vốn)
@@ -59,14 +60,17 @@ Next.js (App Router) + Supabase (PostgreSQL, RLS) + Vercel. Quy tắc bắt bu�
 - 33 tách công/phụ tùng + chia tiền + dự phòng (đã chạy 26/11/2026) · 34 chia tiền theo khoảng ngày, không trùng ngày
 - 35 phiếu thu / chi chọn ngày (ghi bù, chặn ngày tương lai, trước ngày bắt đầu quỹ, trong kỳ chia tiền đã chốt)
 - 36 Quỹ công đoàn (sổ riêng, chỉ Chủ ghi, mọi người xem)
-- Không có file 1, 5, 17, 18, 19. **File kế tiếp: giai-doan-37.sql**
+- 37 Nhập thêm từ thẻ phụ tùng (`nhap_them`, cột `gia_von_sau`, `huy_lan_nhap` khôi phục đúng giá vốn bình quân)
+- 38 Sửa view `so_quy_phan_loai`: chuyển quỹ / kiểm quỹ không còn bị tính vào Tổng đã thu / đã chi (chỉ hiển thị, không đổi dữ liệu)
+- 39 Chặn thu tiền ngày tương lai (trigger `chan_thu_ngay_tuong_lai` trên `order_payments`, chỉ khi thêm khoản thu mới)
+- Không có file 1, 5, 17, 18, 19. **File kế tiếp: giai-doan-40.sql**
 
 ## 5. Quy tắc ghi sổ tiền
 - Dữ liệu tài chính và kho chỉ thêm dòng; hủy bằng dòng đảo, lý do bắt buộc; không xóa cứng; có người thực hiện + giờ máy chủ.
 - Mỗi khoản tiền chỉ ghi MỘT nơi:
   - Chi riêng cho 1 xe → Chi phí phiếu (chọn Tiền mặt / Chuyển khoản / Chưa chi; tự ghi quỹ, cờ `da_tinh_qua_chi_phi`)
   - Chi chung gara (điện nước, lương cố định...) → Phiếu chi trong Sổ quỹ
-  - Mua hàng nhập kho → Nhập hàng + phiếu chi "Nhập hàng trả ngay" (không tính lãi lỗ; giá vốn tính khi bán)
+  - Mua hàng nhập kho → Nhập hàng + phiếu chi "Nhập hàng trả ngay" (không tính lãi lỗ; giá vốn tính khi bán). Nút "Nhập thêm" làm cả hai trong 1 lần
   - Trả tiền chia cuối tháng → phiếu chi "Chia tiền tháng" (không tính lãi lỗ, không trừ lại)
 - Doanh thu = sau giảm giá, trước VAT, theo ngày hoàn thành (paid_at). Lợi nhuận phiếu = doanh thu − giá vốn − chi phí phiếu.
 - Doanh thu, lợi nhuận, tiền quỹ, công nợ là các góc nhìn khác nhau; không cộng chéo. Sổ quỹ tính từ 01/11/2026.

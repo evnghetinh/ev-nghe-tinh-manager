@@ -183,6 +183,7 @@ export default function QuotePage() {
     const amount = Number(newPay.amount || 0);
     if (!(amount > 0)) return setError("Số tiền phải lớn hơn 0.");
     if (!newPay.date) return setError("Hãy chọn ngày thu tiền.");
+    if (newPay.date > new Date().toLocaleDateString("sv-SE")) return setError("Ngày thu tiền không được sau hôm nay.");
     if (amount > conNo) return setError(`Số thu vượt số còn nợ (${money(conNo)}).`);
     setBusy(true);
     const r = await supabase.rpc("ghi_khoan_thu", { p_order: id, p_so_tien: amount, p_hinh_thuc: newPay.method, p_ngay: newPay.date, p_ghi_chu: newPay.note });
@@ -383,7 +384,7 @@ export default function QuotePage() {
               <div className="sm:col-span-2 font-medium text-sm">Thu tiền (tối đa {money(conNo)})</div>
               <input required inputMode="numeric" aria-label="Số tiền thu" placeholder="Số tiền (đ)" className={input} value={newPay.amount} onChange={(e) => setNewPay({ ...newPay, amount: digits(e.target.value) })} />
               <select aria-label="Hình thức" className={input} value={newPay.method} onChange={(e) => setNewPay({ ...newPay, method: e.target.value })}><option>Tiền mặt</option><option>Chuyển khoản</option></select>
-              <input type="date" aria-label="Ngày thu" className={input} value={newPay.date} onChange={(e) => setNewPay({ ...newPay, date: e.target.value })} />
+              <input type="date" aria-label="Ngày thu" className={input} max={new Date().toLocaleDateString("sv-SE")} value={newPay.date} onChange={(e) => setNewPay({ ...newPay, date: e.target.value })} />
               <input placeholder="Ghi chú" className={input} value={newPay.note} onChange={(e) => setNewPay({ ...newPay, note: e.target.value })} />
               <div className="sm:col-span-2 flex gap-2">
                 <button disabled={busy} className="btn-primary disabled:opacity-50">Ghi khoản thu</button>

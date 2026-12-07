@@ -512,6 +512,117 @@ function TongQuanKho() {
   );
 }
 
+/** Nhập thêm hàng cho 1 món (chỉ Chủ): tạo 1 lần Nhập hàng thật + phiếu chi "Nhập hàng trả ngay" nếu trả ngay.
+ *  Mọi tính toán (tồn mới, giá vốn bình quân) làm ở máy chủ (hàm nhap_them, giai-doan-37); ở đây chỉ xem trước. */
+type HinhThuc = "tien_mat" | "chuyen_khoan" | "chua_tra";
+const TEN_HT: Record<HinhThuc, string> = { tien_mat: "Tiền mặt", chuyen_khoan: "Chuyển khoản", chua_tra: "Chưa trả (nợ NCC)" };
+function NhapThem({ p, onClose, onDone }: { p: Part; onClose: () => void; onDone: (msg: string) => void }) {
+  const today = new Date().toLocaleDateString("sv-SE");
+  const coHaiDv = Number(p.he_so) !== 1 && p.don_vi_nhap !== p.don_vi_ban;
+  const [dv, setDv] = useState<"ban" | "nhap">("ban");
+  const [sl, setSl] = useState("");
+  const [gia, setGia] = useState("");
+  const [ht, setHt] = useState<HinhThuc | "">("");
+  const [ngay, setNgay] = useState(today);
+  const [ncc, setNcc] = useState("");
+  const [gc, setGc] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const he = Number(p.he_so) || 1;
+  const tenDv = dv === "nhap" ? p.don_vi_nhap : p.don_vi_ban;
+  const qty = sl ? toNum(sl) : 0, cost = gia ? toNum(gia) : 0;
+  const qtyBan = dv === "nhap" ? Math.round(qty * he * 1000) / 1000 : qty;
+  const tien = Math.round(qty * cost);
+  const vonCu = p.cost_price ?? 0;
+  const vonLanNay = dv === "nhap" ? cost / he : cost;
+  const vonMoi = qtyBan > 0 && cost > 0 ? (vonCu > 0 && p.stock > 0 ? (p.stock * vonCu + qty * cost) / (p.stock + qtyBan) : vonLanNay) : null;
+  const loi = !(qty > 0) ? "Nhập số lượng lớn hơn 0." : Math.round(qty * 1000) / 1000 !== qty ? "Số lượng tối đa 3 chữ số thập phân."
+    : !(cost > 0) ? "Nhập giá nhập lớn hơn 0." : !ht ? "Chọn hình thức trả." : !ngay ? "Chọn ngày nhập." : ngay > today ? "Ngày nhập không được sau hôm nay." : "";
+
+  async function luu() {
+    setErr("");
+    if (loi) return setErr(loi);
+    const tra = ht === "chua_tra" ? "Chưa trả: không ghi Sổ quỹ." : `Tự tạo phiếu chi "Nhập hàng trả ngay" ${money(tien)} từ quỹ ${ht === "tien_mat" ? "Tiền mặt" : "Tài khoản ngân hàng"}.`;
+    if (!confirm(`Nhập thêm ${qtyText(qty)} ${tenDv} "${p.name}" × ${money2(cost)} = ${money(tien)}?\nTồn: ${qtyText(p.stock)} → ${qtyText(Math.round((p.stock + qtyBan) * 1000) / 1000)} ${p.don_vi_ban}.\n${tra}`)) return;
+    setBusy(true);
+    const r = await supabase.rpc("nhap_them", { p_part: p.id, p_so_luong: qty, p_don_vi: dv, p_gia_nhap: cost, p_hinh_thuc: ht, p_ncc: ncc, p_ngay: ngay, p_ghi_chu: gc });
+    setBusy(false);
+    if (r.error) return setErr("Chưa lưu gì cả. " + r.error.message + (r.error.message.includes("nhap_them") ? " (đã chạy giai-doan-37.sql chưa?)" : ""));
+    const d = r.data as { ton_sau: number; phieu_chi: string | null; gia_von_sau: number };
+    onDone(`Đã nhập thêm ${qtyText(qty)} ${tenDv} "${p.name}". Tồn mới ${qtyText(Number(d.ton_sau))} ${p.don_vi_ban}, vốn ${money2(Number(d.gia_von_sau))}/${p.don_vi_ban}${d.phieu_chi ? `, phiếu chi ${d.phieu_chi}` : ""}.`);
+  }
+
+  const o = "w-full border px-3 min-h-11 text-base rounded-lg bg-white";
+  return (
+    <div className="fixed inset-0 z-50 bg-navy-900/50 flex items-end sm:items-center justify-center" onClick={busy ? undefined : onClose}>
+      <div role="dialog" aria-modal="true" aria-label={`Nhập thêm ${p.name}`}
+        className="w-full sm:max-w-lg max-h-[90vh] overflow-y-auto overscroll-contain rounded-t-3xl sm:rounded-2xl bg-white p-4 pb-8 sm:pb-4 space-y-3"
+        onClick={(e) => e.stopPropagation()}>
+        <div className="flex justify-between items-start gap-2">
+          <div className="min-w-0">
+            <b className="text-navy-900 block">Nhập thêm hàng</b>
+            <div className="text-sm text-slate-600 break-words">{p.name}{p.code ? ` · ${p.code}` : ""}</div>
+            <div className="text-sm text-slate-600">Tồn hiện tại: <b>{tonText(p.stock, p)}</b> · Vốn {money2(vonCu)}/{p.don_vi_ban}</div>
+          </div>
+          <button type="button" onClick={onClose} disabled={busy} className="btn-secondary text-sm shrink-0">Đóng</button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <label className="block"><span className="field-label">Số lượng nhập thêm</span>
+            <input inputMode="decimal" autoFocus className={o} value={sl} onChange={(e) => setSl(decimalInput(e.target.value))} placeholder="vd: 5" /></label>
+          <label className="block"><span className="field-label">Đơn vị</span>
+            {coHaiDv
+              ? <select className={o} value={dv} onChange={(e) => setDv(e.target.value as "ban" | "nhap")}>
+                  <option value="ban">{p.don_vi_ban}</option>
+                  <option value="nhap">{p.don_vi_nhap} (= {qtyText(he)} {p.don_vi_ban})</option>
+                </select>
+              : <div className={`${o} flex items-center bg-slate-50`}>{p.don_vi_ban}</div>}
+          </label>
+        </div>
+        <label className="block"><span className="field-label">Giá nhập lần này (1 {tenDv}, đ)</span>
+          <input inputMode="decimal" className={o} value={gia} onChange={(e) => setGia(decimalInput(e.target.value, 4))} placeholder={`Vốn hiện tại ${money2(dv === "nhap" ? vonCu * he : vonCu)}`} /></label>
+
+        <div>
+          <span className="field-label">Hình thức trả</span>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(Object.keys(TEN_HT) as HinhThuc[]).map((k) => (
+              <button key={k} type="button" onClick={() => setHt(k)}
+                className={`bare min-h-11 px-3 rounded-xl border-2 text-sm font-semibold ${ht === k ? "bg-brand-600 border-brand-600 text-white" : "bg-white border-slate-300 text-navy-800"}`}>
+                {TEN_HT[k]}
+              </button>
+            ))}
+          </div>
+          {ht && <p className="text-xs text-slate-500 pt-1">{ht === "chua_tra" ? "Không ghi Sổ quỹ. Khi trả tiền, lập phiếu chi “Trả nhà cung cấp” trong Sổ quỹ." : `Tự tạo phiếu chi “Nhập hàng trả ngay” từ quỹ ${ht === "tien_mat" ? "Tiền mặt" : "Tài khoản ngân hàng"} (không tính lãi lỗ).`}</p>}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <label className="block"><span className="field-label">Ngày nhập</span>
+            <input type="date" className={o} value={ngay} max={today} onChange={(e) => setNgay(e.target.value)} /></label>
+          <label className="block"><span className="field-label">Nhà cung cấp (không bắt buộc)</span>
+            <input className={o} value={ncc} maxLength={200} onChange={(e) => setNcc(e.target.value)} /></label>
+        </div>
+        <label className="block"><span className="field-label">Ghi chú (không bắt buộc)</span>
+          <input className={o} value={gc} maxLength={500} onChange={(e) => setGc(e.target.value)} /></label>
+
+        {qty > 0 && (
+          <div className="rounded-xl bg-slate-50 p-3 text-sm space-y-1">
+            <div className="flex justify-between gap-2"><span>Tồn sau khi nhập</span><b className="tabular-nums">{qtyText(p.stock)} → {qtyText(Math.round((p.stock + qtyBan) * 1000) / 1000)} {p.don_vi_ban}</b></div>
+            {cost > 0 && <div className="flex justify-between gap-2"><span>Tiền lần nhập</span><b className="tabular-nums">{money(tien)}</b></div>}
+            {vonMoi !== null && <div className="flex justify-between gap-2"><span>Vốn mới (bình quân)</span><b className="tabular-nums">{money2(Math.round(vonMoi * 10000) / 10000)}/{p.don_vi_ban}</b></div>}
+            <p className="text-xs text-slate-500">Giá vốn đã chốt của các phiếu cũ không đổi.</p>
+          </div>
+        )}
+
+        <Toast text={err} onClose={() => setErr("")} />
+        <button type="button" onClick={luu} disabled={busy || !!loi} className="btn-primary w-full min-h-12 disabled:opacity-50">
+          {busy ? "Đang lưu..." : loi || "Xác nhận nhập thêm"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function PartsPage() {
   const isOwner = useRole() === "chu";
   const [list, setList] = useState<Part[]>([]);
@@ -525,6 +636,9 @@ export default function PartsPage() {
   const [showHidden, setShowHidden] = useState(false);
   const [sort, setSort] = useState("ten");
   const [error, setError] = useState("");
+  const [ok, setOk] = useState("");
+  const [nhapThem, setNhapThem] = useState<Part | null>(null);
+  const [lam, setLam] = useState(0); // đổi số để tải lại Tổng quan kho sau khi nhập thêm
   const [loaded, setLoaded] = useState(false);
 
   const load = useCallback(async () => {
@@ -630,7 +744,7 @@ export default function PartsPage() {
           : <button type="button" onClick={() => setMoForm(true)} className="btn-primary"><Icon name="plus" />Thêm phụ tùng</button>}
       </div>
 
-      {isOwner && <TongQuanKho />}
+      {isOwner && <TongQuanKho key={lam} />}
 
       {moForm && (
         <form onSubmit={save} className="card grid gap-3 sm:grid-cols-2">
@@ -659,6 +773,8 @@ export default function PartsPage() {
         </form>
       )}
       <Toast text={error} onClose={() => setError("")} />
+      <Toast text={ok} kind="ok" onClose={() => setOk("")} />
+      {nhapThem && <NhapThem p={nhapThem} onClose={() => setNhapThem(null)} onDone={(m) => { setNhapThem(null); setOk(m); setLam((x) => x + 1); load(); }} />}
 
       {/* Ô tìm kiếm lớn + lọc theo tình trạng tồn */}
       <div className="rounded-2xl p-3 md:p-4 space-y-3" style={{ background: "linear-gradient(135deg,#0f2747,#0866b8)" }}>
@@ -745,6 +861,9 @@ export default function PartsPage() {
                     )}
                     <div className="text-xs font-semibold text-brand-700">Xem lịch sử kho ›</div>
                   </Link>
+                  {isOwner && (
+                    <button type="button" onClick={() => setNhapThem(p)} className="bare w-full min-h-11 border-t border-slate-100 text-sm font-semibold text-brand-700 bg-[var(--brand-50)]">+ Nhập thêm</button>
+                  )}
                   {isOwner && (
                     <div className="flex border-t border-slate-100 text-sm">
                       <button type="button" onClick={() => edit(p)} className="bare flex-1 min-h-11 font-medium text-navy-800">Sửa</button>

@@ -220,6 +220,7 @@ function Detail({ k, notes, today, isOwner, onBack, onDone, onError }:
     if (!(total > 0)) return onError("Số tiền phải lớn hơn 0.");
     if (total > Math.round(k.tong)) return onError(`Số thu vượt tổng nợ (${money(k.tong)}).`);
     if (!date) return onError("Hãy chọn ngày thu.");
+    if (date > today) return onError("Ngày thu không được sau hôm nay.");
     if (pick) for (const p of k.phieu) if (Number(per[p.order_id] || 0) > Math.round(p.con_no)) return onError(`Phiếu ${maPhieu(p.ma_phieu)} chỉ còn nợ ${money(p.con_no)}.`);
     setBusy(true);
     const phanBo = pick ? k.phieu.filter((p) => Number(per[p.order_id] || 0) > 0).map((p) => ({ order_id: p.order_id, so_tien: Number(per[p.order_id]) })) : null;
@@ -307,7 +308,7 @@ function Detail({ k, notes, today, isOwner, onBack, onDone, onError }:
               </div>
             )}
             <select aria-label="Hình thức" className={input} value={method} onChange={(e) => setMethod(e.target.value)}><option>Tiền mặt</option><option>Chuyển khoản</option></select>
-            <input type="date" aria-label="Ngày thu" className={input} value={date} onChange={(e) => setDate(e.target.value)} />
+            <input type="date" aria-label="Ngày thu" className={input} max={today} value={date} onChange={(e) => setDate(e.target.value)} />
             <input placeholder="Ghi chú" aria-label="Ghi chú thu" className={`${input} sm:col-span-2`} value={note} onChange={(e) => setNote(e.target.value)} />
             <div className="sm:col-span-2 flex gap-2">
               <button disabled={busy} className="btn-primary disabled:opacity-50">Ghi khoản thu</button>
